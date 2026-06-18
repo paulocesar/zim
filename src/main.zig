@@ -65,10 +65,17 @@ fn renderEditor(ed: *Editor, renderer: *Renderer) !void {
         renderer.current.setString(status_row, mode_name.len + 1, path, .{ .reverse = true });
     }
 
-    if (ed.status_len > 0) {
-        const status = ed.statusSlice();
-        const col = renderer.current.width -| status.len;
-        renderer.current.setString(status_row, col, status, .{ .reverse = true });
+    const cmd_row = status_row + 1;
+    switch (ed.mode) {
+        .command => |cmd| {
+            renderer.current.set(cmd_row, 0, .{ .char = ':', .style = .{} });
+            renderer.current.setString(cmd_row, 1, cmd.slice(), .{});
+        },
+        else => {
+            if (ed.status_len > 0) {
+                renderer.current.setString(cmd_row, 0, ed.statusSlice(), .{});
+            }
+        },
     }
 }
 
@@ -115,10 +122,16 @@ pub fn main(init: std.process.Init) !void {
         }
 
         var cursor_pos: [32]u8 = undefined;
-        const cursor_str = std.fmt.bufPrint(&cursor_pos, "\x1b[{d};{d}H", .{
-            ed.window.cursorScreenRow() + 1,
-            ed.window.cursorScreenCol() + 1,
-        }) catch continue;
+        const cursor_str = switch (ed.mode) {
+            .command => |cmd| std.fmt.bufPrint(&cursor_pos, "\x1b[{d};{d}H", .{
+                ed.window.height + 2,
+                cmd.len + 2,
+            }) catch continue,
+            else => std.fmt.bufPrint(&cursor_pos, "\x1b[{d};{d}H", .{
+                ed.window.cursorScreenRow() + 1,
+                ed.window.cursorScreenCol() + 1,
+            }) catch continue,
+        };
         try writeOutput(io, cursor_str);
 
         const n = readInput(&read_buf);

@@ -21,7 +21,7 @@ pub const Editor = struct {
     pub fn init(allocator: Allocator, width: usize, height: usize) !Editor {
         return .{
             .buffer = try Buffer.init(allocator),
-            .window = Window.init(width, if (height > 1) height - 1 else height),
+            .window = Window.init(width, if (height > 2) height - 2 else height),
             .mode = .normal,
             .running = true,
             .status_msg = undefined,
@@ -71,6 +71,7 @@ pub const Editor = struct {
     }
 
     fn handleNormal(self: *Editor, key: Key) !void {
+        self.status_len = 0;
         switch (key) {
             .char => |ch| switch (ch) {
                 'h' => self.window.cursor.moveLeft(),
@@ -126,6 +127,7 @@ pub const Editor = struct {
     }
 
     fn handleInsert(self: *Editor, key: Key) !void {
+        self.status_len = 0;
         switch (key) {
             .escape => {
                 if (self.window.cursor.col > 0) self.window.cursor.col -= 1;
@@ -419,6 +421,34 @@ test "editor o opens new line" {
     try std.testing.expect(ed.mode.isInsert());
     try std.testing.expectEqual(@as(usize, 1), ed.window.cursor.row);
     try std.testing.expectEqual(@as(usize, 0), ed.window.cursor.col);
+}
+
+test "editor status cleared on normal mode key" {
+    var ed = try Editor.init(std.testing.allocator, 80, 24);
+    defer ed.deinit();
+
+    ed.setStatus("some error");
+    try std.testing.expect(ed.status_len > 0);
+
+    try ed.handleKey(.{ .char = 'j' });
+    try std.testing.expectEqual(@as(usize, 0), ed.status_len);
+}
+
+test "editor status cleared on insert mode key" {
+    var ed = try Editor.init(std.testing.allocator, 80, 24);
+    defer ed.deinit();
+
+    ed.setStatus("some message");
+    try ed.handleKey(.{ .char = 'i' });
+    try ed.handleKey(.{ .char = 'a' });
+    try std.testing.expectEqual(@as(usize, 0), ed.status_len);
+}
+
+test "editor window reserves two rows for status" {
+    var ed = try Editor.init(std.testing.allocator, 80, 24);
+    defer ed.deinit();
+
+    try std.testing.expectEqual(@as(usize, 22), ed.window.height);
 }
 
 test "editor enter in insert mode" {
