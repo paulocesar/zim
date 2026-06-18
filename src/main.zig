@@ -71,11 +71,16 @@ fn renderEditor(ed: *Editor, renderer: *Renderer) !void {
     }
 
     const status_row = ed.window.height;
+    const bar_style: Style = .{ .reverse = true, .dim = true };
+    for (0..renderer.current.width) |col| {
+        renderer.current.set(status_row, col, .{ .char = ' ', .style = bar_style });
+    }
+
     const mode_name = ed.mode.name();
     renderer.current.setString(status_row, 0, mode_name, .{ .bold = true, .reverse = true });
 
     if (ed.file_path) |path| {
-        renderer.current.setString(status_row, mode_name.len + 1, path, .{ .reverse = true });
+        renderer.current.setString(status_row, mode_name.len + 1, path, bar_style);
     }
 
     const cmd_row = status_row + 1;
