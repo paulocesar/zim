@@ -190,7 +190,7 @@ pub const Buffer = struct {
         return allocator.alloc(u8, 0);
     }
 
-    fn sliceContents(self: *const Buffer, from: usize, to: usize, allocator: Allocator) ![]u8 {
+    pub fn sliceContents(self: *const Buffer, from: usize, to: usize, allocator: Allocator) ![]u8 {
         const len = to - from;
         const result = try allocator.alloc(u8, len);
         for (0..len) |i| {
@@ -239,6 +239,20 @@ pub const Buffer = struct {
         const saved = try self.allocator.dupe(u8, edit.content);
         try self.undo_stack.append(self.allocator, .{ .kind = edit.kind, .pos = edit.pos, .content = saved });
         self.allocator.free(edit.content);
+    }
+
+    pub fn deleteRange(self: *Buffer, from: usize, to: usize) ![]u8 {
+        if (from >= to) return try self.allocator.alloc(u8, 0);
+        const clamped_to = @min(to, self.length());
+        const len = clamped_to - from;
+        const deleted = try self.sliceContents(from, clamped_to, self.allocator);
+        self.moveGap(from);
+        self.gap_end += len;
+        self.dirty = true;
+        const saved = try self.allocator.dupe(u8, deleted);
+        try self.undo_stack.append(self.allocator, .{ .kind = .delete, .pos = from, .content = saved });
+        self.clearRedoStack();
+        return deleted;
     }
 
     fn clearRedoStack(self: *Buffer) void {
@@ -374,4 +388,33 @@ test "buffer insertSlice" {
     const c = try buf.contents(std.testing.allocator);
     defer std.testing.allocator.free(c);
     try std.testing.expectEqualStrings("Hello", c);
+}
+
+test "buffer deleteRange" {
+    var buf = try Buffer.init(std.testing.allocator);
+    defer buf.deinit();
+
+    try buf.loadString("Hello World");
+    const deleted = try buf.deleteRange(5, 11);
+    defer std.testing.allocator.free(deleted);
+    try std.testing.expectEqualStrings(" World", deleted);
+
+    const c = try buf.contents(std.testing.allocator);
+    defer std.testing.allocator.free(c);
+    try std.testing.expectEqualStrings("Hello", c);
+}
+
+test "buffer deleteRange undo" {
+    var buf = try Buffer.init(std.testing.allocator);
+    defer buf.deinit();
+
+    try buf.loadString("ABCDEF");
+    const deleted = try buf.deleteRange(1, 4);
+    defer std.testing.allocator.free(deleted);
+    try std.testing.expectEqualStrings("BCD", deleted);
+
+    try buf.undo();
+    const c = try buf.contents(std.testing.allocator);
+    defer std.testing.allocator.free(c);
+    try std.testing.expectEqualStrings("ABCDEF", c);
 }

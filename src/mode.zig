@@ -3,8 +3,13 @@ const std = @import("std");
 pub const Mode = union(enum) {
     normal,
     insert,
-    visual,
+    visual: VisualState,
     command: CommandState,
+
+    pub const VisualState = struct {
+        anchor_row: usize,
+        anchor_col: usize,
+    };
 
     pub const CommandState = struct {
         buf: [256]u8 = undefined,
@@ -38,8 +43,8 @@ pub const Mode = union(enum) {
         self.* = .insert;
     }
 
-    pub fn toVisual(self: *Mode) void {
-        self.* = .visual;
+    pub fn toVisual(self: *Mode, row: usize, col: usize) void {
+        self.* = .{ .visual = .{ .anchor_row = row, .anchor_col = col } };
     }
 
     pub fn toCommand(self: *Mode) void {
@@ -55,7 +60,10 @@ pub const Mode = union(enum) {
     }
 
     pub fn isVisual(self: Mode) bool {
-        return self == .visual;
+        return switch (self) {
+            .visual => true,
+            else => false,
+        };
     }
 
     pub fn isCommand(self: Mode) bool {
@@ -90,8 +98,10 @@ test "mode transition to insert" {
 
 test "mode transition to visual" {
     var m: Mode = .normal;
-    m.toVisual();
+    m.toVisual(3, 5);
     try std.testing.expect(m.isVisual());
+    try std.testing.expectEqual(@as(usize, 3), m.visual.anchor_row);
+    try std.testing.expectEqual(@as(usize, 5), m.visual.anchor_col);
 }
 
 test "mode transition to command" {

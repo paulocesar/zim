@@ -1,6 +1,8 @@
 const std = @import("std");
 const posix = std.posix;
-const Editor = @import("editor.zig").Editor;
+const editor_mod = @import("editor.zig");
+const Editor = editor_mod.Editor;
+const SelectionRange = editor_mod.SelectionRange;
 const input = @import("input.zig");
 const Renderer = @import("renderer.zig").Renderer;
 const Style = @import("renderer.zig").Style;
@@ -54,6 +56,30 @@ fn renderEditor(ed: *Editor, renderer: *Renderer) !void {
             }
         } else {
             renderer.current.set(screen_row, 0, .{ .char = '~', .style = .{ .dim = true } });
+        }
+    }
+
+    if (ed.selectionRange()) |sel| {
+        for (0..ed.window.height) |screen_row| {
+            const buf_row = range.start + screen_row;
+            if (buf_row < sel.start_row or buf_row > sel.end_row) continue;
+
+            var sel_start: usize = 0;
+            var sel_end: usize = renderer.current.width;
+
+            if (buf_row == sel.start_row) {
+                sel_start = if (sel.start_col >= ed.window.scroll_col) sel.start_col - ed.window.scroll_col else 0;
+            }
+            if (buf_row == sel.end_row) {
+                sel_end = if (sel.end_col >= ed.window.scroll_col) sel.end_col - ed.window.scroll_col + 1 else 0;
+            }
+            sel_end = @min(sel_end, renderer.current.width);
+
+            for (sel_start..sel_end) |col| {
+                var cell = renderer.current.get(screen_row, col);
+                cell.style.reverse = true;
+                renderer.current.set(screen_row, col, cell);
+            }
         }
     }
 
@@ -122,7 +148,7 @@ pub fn main(init: std.process.Init) !void {
 
     const orig = try enableRawMode();
     defer disableRawMode(orig);
-    defer writeOutput(io, "\x1b[2J\x1b[H") catch {};
+    defer writeOutput(io, "\x1b[?25h\x1b[2J\x1b[H") catch {};
 
     try writeOutput(io, "\x1b[2J\x1b[H");
 
@@ -139,18 +165,23 @@ pub fn main(init: std.process.Init) !void {
             try writeOutput(io, out);
         }
 
-        var cursor_pos: [32]u8 = undefined;
-        const cursor_str = switch (ed.mode) {
-            .command => |cmd| std.fmt.bufPrint(&cursor_pos, "\x1b[{d};{d}H", .{
-                ed.window.height + 2,
-                cmd.len + 2,
-            }) catch continue,
-            else => std.fmt.bufPrint(&cursor_pos, "\x1b[{d};{d}H", .{
-                ed.window.cursorScreenRow() + 1,
-                ed.window.cursorScreenCol() + 1,
-            }) catch continue,
-        };
-        try writeOutput(io, cursor_str);
+        if (ed.mode.isVisual()) {
+            try writeOutput(io, "\x1b[?25l");
+        } else {
+            try writeOutput(io, "\x1b[?25h");
+            var cursor_pos: [32]u8 = undefined;
+            const cursor_str = switch (ed.mode) {
+                .command => |cmd| std.fmt.bufPrint(&cursor_pos, "\x1b[{d};{d}H", .{
+                    ed.window.height + 2,
+                    cmd.len + 2,
+                }) catch continue,
+                else => std.fmt.bufPrint(&cursor_pos, "\x1b[{d};{d}H", .{
+                    ed.window.cursorScreenRow() + 1,
+                    ed.window.cursorScreenCol() + 1,
+                }) catch continue,
+            };
+            try writeOutput(io, cursor_str);
+        }
 
         const n = readInput(&read_buf);
         if (n == 0) continue;
