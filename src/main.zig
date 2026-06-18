@@ -1,0 +1,178 @@
+const std = @import("std");
+const posix = std.posix;
+const Editor = @import("editor.zig").Editor;
+const input = @import("input.zig");
+const Renderer = @import("renderer.zig").Renderer;
+const Style = @import("renderer.zig").Style;
+
+const Io = std.Io;
+const Dir = Io.Dir;
+const File = Io.File;
+
+fn getWindowSize() struct { width: u16, height: u16 } {
+    var wsz: posix.winsize = .{ .row = 24, .col = 80, .xpixel = 0, .ypixel = 0 };
+    const fd: usize = @bitCast(@as(isize, std.posix.STDOUT_FILENO));
+    const rc = std.os.linux.syscall3(.ioctl, fd, std.os.linux.T.IOCGWINSZ, @intFromPtr(&wsz));
+    _ = rc;
+    return .{ .width = wsz.col, .height = wsz.row };
+}
+
+fn enableRawMode() !posix.termios {
+    var raw = try posix.tcgetattr(posix.STDIN_FILENO);
+    const orig = raw;
+
+    raw.lflag = .{};
+    raw.iflag = .{};
+    raw.cc[@intFromEnum(std.os.linux.V.MIN)] = 0;
+    raw.cc[@intFromEnum(std.os.linux.V.TIME)] = 1;
+
+    try posix.tcsetattr(posix.STDIN_FILENO, .FLUSH, raw);
+    return orig;
+}
+
+fn disableRawMode(orig: posix.termios) void {
+    posix.tcsetattr(posix.STDIN_FILENO, .FLUSH, orig) catch {};
+}
+
+fn readInput(buf: []u8) usize {
+    const n = std.posix.read(std.posix.STDIN_FILENO, buf) catch return 0;
+    return n;
+}
+
+fn renderEditor(ed: *Editor, renderer: *Renderer) !void {
+    const range = ed.window.visibleLineRange();
+    const total_lines = ed.buffer.lineCount();
+
+    for (0..ed.window.height) |screen_row| {
+        const buf_row = range.start + screen_row;
+        if (buf_row < total_lines) {
+            const line = ed.buffer.lineContent(buf_row, ed.allocator) catch continue;
+            defer ed.allocator.free(line);
+            if (ed.window.scroll_col < line.len) {
+                const visible = line[ed.window.scroll_col..];
+                renderer.current.setString(screen_row, 0, visible, .{});
+            }
+        } else {
+            renderer.current.set(screen_row, 0, .{ .char = '~', .style = .{ .fg = .cyan } });
+        }
+    }
+
+    const status_row = ed.window.height;
+    const mode_name = ed.mode.name();
+    renderer.current.setString(status_row, 0, mode_name, .{ .bold = true, .reverse = true });
+
+    if (ed.file_path) |path| {
+        renderer.current.setString(status_row, mode_name.len + 1, path, .{ .reverse = true });
+    }
+
+    if (ed.status_len > 0) {
+        const status = ed.statusSlice();
+        const col = renderer.current.width -| status.len;
+        renderer.current.setString(status_row, col, status, .{ .reverse = true });
+    }
+}
+
+fn writeOutput(io: Io, data: []const u8) !void {
+    const stdout = File.stdout();
+    stdout.writeStreamingAll(io, data) catch {};
+}
+
+pub fn main(init: std.process.Init) !void {
+    const allocator = init.gpa;
+    const io = init.io;
+    const size = getWindowSize();
+
+    var ed = try Editor.init(allocator, size.width, size.height);
+    defer ed.deinit();
+
+    var args_iter: std.process.Args.Iterator = .init(init.minimal.args);
+    _ = args_iter.next();
+    if (args_iter.next()) |arg| {
+        const path: []const u8 = arg;
+        ed.setFilePath(path) catch {};
+        openFileForEditor(&ed, io, path) catch {
+            ed.setStatus("New file");
+        };
+    }
+
+    const orig = try enableRawMode();
+    defer disableRawMode(orig);
+    defer writeOutput(io, "\x1b[2J\x1b[H") catch {};
+
+    var renderer = try Renderer.init(allocator, size.width, size.height);
+    defer renderer.deinit();
+
+    var read_buf: [256]u8 = undefined;
+
+    while (ed.running) {
+        try renderEditor(&ed, &renderer);
+
+        const out = try renderer.flush();
+        if (out.len > 0) {
+            try writeOutput(io, out);
+        }
+
+        var cursor_pos: [32]u8 = undefined;
+        const cursor_str = std.fmt.bufPrint(&cursor_pos, "\x1b[{d};{d}H", .{
+            ed.window.cursorScreenRow() + 1,
+            ed.window.cursorScreenCol() + 1,
+        }) catch continue;
+        try writeOutput(io, cursor_str);
+
+        const n = readInput(&read_buf);
+        if (n == 0) continue;
+
+        var i: usize = 0;
+        while (i < n) {
+            const result = input.decodeKey(read_buf[i..n]);
+            if (result.bytes_consumed == 0) break;
+            ed.handleKey(result.key) catch {};
+            i += result.bytes_consumed;
+        }
+
+        if (ed.pending_save) {
+            ed.pending_save = false;
+            saveFileForEditor(&ed, io) catch {
+                ed.setStatus("Error writing file");
+                ed.running = true;
+            };
+        }
+    }
+}
+
+fn openFileForEditor(ed: *Editor, io: Io, path: []const u8) !void {
+    const file = try Dir.cwd().openFile(io, path, .{});
+    defer file.close(io);
+
+    var buf: [4096]u8 = undefined;
+    var file_reader = file.reader(io, &buf);
+    const content = try file_reader.interface.readAlloc(ed.allocator, 1024 * 1024 * 10);
+    defer ed.allocator.free(content);
+    try ed.loadContent(content);
+}
+
+fn saveFileForEditor(ed: *Editor, io: Io) !void {
+    const path = ed.file_path orelse {
+        ed.setStatus("No file name");
+        return;
+    };
+    const content = try ed.getContents();
+    defer ed.allocator.free(content);
+
+    const file = try Dir.cwd().createFile(io, path, .{});
+    defer file.close(io);
+    try file.writeStreamingAll(io, content);
+    ed.buffer.dirty = false;
+    ed.setStatus("Written");
+}
+
+test {
+    _ = @import("buffer.zig");
+    _ = @import("cursor.zig");
+    _ = @import("mode.zig");
+    _ = @import("input.zig");
+    _ = @import("renderer.zig");
+    _ = @import("window.zig");
+    _ = @import("command.zig");
+    _ = @import("editor.zig");
+}
