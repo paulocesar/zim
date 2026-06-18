@@ -99,6 +99,8 @@ pub fn main(init: std.process.Init) !void {
     defer disableRawMode(orig);
     defer writeOutput(io, "\x1b[2J\x1b[H") catch {};
 
+    try writeOutput(io, "\x1b[2J\x1b[H");
+
     var renderer = try Renderer.init(allocator, size.width, size.height);
     defer renderer.deinit();
 
