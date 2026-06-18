@@ -53,7 +53,7 @@ fn renderEditor(ed: *Editor, renderer: *Renderer) !void {
                 renderer.current.setString(screen_row, 0, visible, .{});
             }
         } else {
-            renderer.current.set(screen_row, 0, .{ .char = '~', .style = .{ .fg = .cyan } });
+            renderer.current.set(screen_row, 0, .{ .char = '~', .style = .{ .dim = true } });
         }
     }
 
@@ -63,7 +63,8 @@ fn renderEditor(ed: *Editor, renderer: *Renderer) !void {
         if (screen_col < renderer.current.width) {
             for (0..ed.window.height) |screen_row| {
                 var cell = renderer.current.get(screen_row, screen_col);
-                cell.style.bg = .bright_black;
+                cell.style.reverse = true;
+                cell.style.dim = true;
                 renderer.current.set(screen_row, screen_col, cell);
             }
         }

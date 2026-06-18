@@ -5,6 +5,7 @@ pub const Style = struct {
     fg: Color = .default,
     bg: Color = .default,
     bold: bool = false,
+    dim: bool = false,
     reverse: bool = false,
 
     pub const Color = enum(u8) {
@@ -17,7 +18,6 @@ pub const Style = struct {
         magenta = 35,
         cyan = 36,
         white = 37,
-        bright_black = 90,
     };
 };
 
@@ -129,6 +129,9 @@ pub const Renderer = struct {
         if (style.bold) {
             try self.out_buf.appendSlice(self.allocator, "\x1b[1m");
         }
+        if (style.dim) {
+            try self.out_buf.appendSlice(self.allocator, "\x1b[2m");
+        }
         if (style.reverse) {
             try self.out_buf.appendSlice(self.allocator, "\x1b[7m");
         }
@@ -190,13 +193,22 @@ test "renderer diff output only changed cells" {
     try std.testing.expect(std.mem.indexOf(u8, out, "A") != null);
 }
 
+test "renderer outputs dim attribute" {
+    var r = try Renderer.init(std.testing.allocator, 5, 2);
+    defer r.deinit();
+
+    r.current.set(0, 0, .{ .char = '~', .style = .{ .dim = true } });
+    const out = try r.flush();
+    try std.testing.expect(std.mem.indexOf(u8, out, "\x1b[2m") != null);
+}
+
 test "renderer outputs background color" {
     var r = try Renderer.init(std.testing.allocator, 5, 2);
     defer r.deinit();
 
-    r.current.set(0, 0, .{ .char = ' ', .style = .{ .bg = .bright_black } });
+    r.current.set(0, 0, .{ .char = ' ', .style = .{ .bg = .red } });
     const out = try r.flush();
-    try std.testing.expect(std.mem.indexOf(u8, out, "\x1b[100m") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\x1b[41m") != null);
 }
 
 test "renderer no output when nothing changed" {
