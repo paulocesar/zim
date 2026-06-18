@@ -64,6 +64,14 @@ pub const ScreenBuffer = struct {
         @memset(self.cells, Cell{});
     }
 
+    pub fn resize(self: *ScreenBuffer, width: usize, height: usize) !void {
+        self.allocator.free(self.cells);
+        self.cells = try self.allocator.alloc(Cell, width * height);
+        @memset(self.cells, Cell{});
+        self.width = width;
+        self.height = height;
+    }
+
     pub fn setString(self: *ScreenBuffer, row: usize, col: usize, str: []const u8, style: Style) void {
         var c = col;
         for (str) |ch| {
@@ -93,6 +101,11 @@ pub const Renderer = struct {
         self.current.deinit();
         self.previous.deinit();
         self.out_buf.deinit(self.allocator);
+    }
+
+    pub fn resize(self: *Renderer, width: usize, height: usize) !void {
+        try self.current.resize(width, height);
+        try self.previous.resize(width, height);
     }
 
     pub fn flush(self: *Renderer) ![]const u8 {
@@ -209,6 +222,33 @@ test "renderer outputs background color" {
     r.current.set(0, 0, .{ .char = ' ', .style = .{ .bg = .red } });
     const out = try r.flush();
     try std.testing.expect(std.mem.indexOf(u8, out, "\x1b[41m") != null);
+}
+
+test "screen buffer resize" {
+    var sb = try ScreenBuffer.init(std.testing.allocator, 10, 5);
+    defer sb.deinit();
+
+    sb.set(0, 0, .{ .char = 'A' });
+    try sb.resize(20, 10);
+    try std.testing.expectEqual(@as(usize, 20), sb.width);
+    try std.testing.expectEqual(@as(usize, 10), sb.height);
+    try std.testing.expectEqual(' ', sb.get(0, 0).char);
+}
+
+test "renderer resize forces full redraw" {
+    var r = try Renderer.init(std.testing.allocator, 5, 2);
+    defer r.deinit();
+
+    r.current.set(0, 0, .{ .char = 'A' });
+    _ = try r.flush();
+
+    try r.resize(10, 4);
+    try std.testing.expectEqual(@as(usize, 10), r.current.width);
+    try std.testing.expectEqual(@as(usize, 4), r.current.height);
+
+    r.current.set(0, 0, .{ .char = 'B' });
+    const out = try r.flush();
+    try std.testing.expect(out.len > 0);
 }
 
 test "renderer no output when nothing changed" {

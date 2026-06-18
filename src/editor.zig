@@ -71,6 +71,15 @@ pub const Editor = struct {
         return self.status_msg[0..self.status_len];
     }
 
+    pub fn resize(self: *Editor, width: usize, height: usize) void {
+        self.window.width = width;
+        self.window.height = if (height > 2) height - 2 else height;
+        const max = self.maxRow();
+        if (self.window.cursor.row > max) self.window.cursor.row = max;
+        self.clampCol();
+        self.window.scrollToCursor();
+    }
+
     pub fn handleKey(self: *Editor, key: Key) !void {
         switch (self.mode) {
             .normal => try self.handleNormal(key),
@@ -717,6 +726,27 @@ test "editor visual selection range" {
     try std.testing.expectEqual(@as(usize, 1), sel.start_col);
     try std.testing.expectEqual(@as(usize, 1), sel.end_row);
     try std.testing.expectEqual(@as(usize, 1), sel.end_col);
+}
+
+test "editor resize updates window dimensions" {
+    var ed = try Editor.init(std.testing.allocator, 80, 24);
+    defer ed.deinit();
+
+    ed.resize(120, 40);
+    try std.testing.expectEqual(@as(usize, 120), ed.window.width);
+    try std.testing.expectEqual(@as(usize, 38), ed.window.height);
+}
+
+test "editor resize clamps cursor" {
+    var ed = try Editor.init(std.testing.allocator, 80, 24);
+    defer ed.deinit();
+
+    try ed.buffer.loadString("short");
+    ed.window.cursor.row = 5;
+    ed.window.cursor.col = 10;
+    ed.resize(40, 10);
+    try std.testing.expectEqual(@as(usize, 0), ed.window.cursor.row);
+    try std.testing.expectEqual(@as(usize, 4), ed.window.cursor.col);
 }
 
 test "editor visual selection backward" {

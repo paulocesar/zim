@@ -11,6 +11,21 @@ const Io = std.Io;
 const Dir = Io.Dir;
 const File = Io.File;
 
+var resize_pending: bool = false;
+
+fn handleSigwinch(_: posix.SIG) callconv(.c) void {
+    resize_pending = true;
+}
+
+fn installSigwinchHandler() void {
+    const sa = posix.Sigaction{
+        .handler = .{ .handler = handleSigwinch },
+        .mask = posix.sigemptyset(),
+        .flags = 0,
+    };
+    posix.sigaction(posix.SIG.WINCH, &sa, null);
+}
+
 fn getWindowSize() struct { width: u16, height: u16 } {
     var wsz: posix.winsize = .{ .row = 24, .col = 80, .xpixel = 0, .ypixel = 0 };
     const fd: usize = @bitCast(@as(isize, std.posix.STDOUT_FILENO));
@@ -150,6 +165,8 @@ pub fn main(init: std.process.Init) !void {
     defer disableRawMode(orig);
     defer writeOutput(io, "\x1b[?25h\x1b[2J\x1b[H") catch {};
 
+    installSigwinchHandler();
+
     try writeOutput(io, "\x1b[2J\x1b[H");
 
     var renderer = try Renderer.init(allocator, size.width, size.height);
@@ -158,6 +175,14 @@ pub fn main(init: std.process.Init) !void {
     var read_buf: [256]u8 = undefined;
 
     while (ed.running) {
+        if (resize_pending) {
+            resize_pending = false;
+            const new_size = getWindowSize();
+            ed.resize(new_size.width, new_size.height);
+            try renderer.resize(new_size.width, new_size.height);
+            try writeOutput(io, "\x1b[2J");
+        }
+
         try renderEditor(&ed, &renderer);
 
         const out = try renderer.flush();
@@ -210,7 +235,7 @@ fn openFileForEditor(ed: *Editor, io: Io, path: []const u8) !void {
 
     var buf: [4096]u8 = undefined;
     var file_reader = file.reader(io, &buf);
-    const content = try file_reader.interface.readAlloc(ed.allocator, 1024 * 1024 * 10);
+    const content = try file_reader.interface.allocRemaining(ed.allocator, .limited(1024 * 1024 * 10));
     defer ed.allocator.free(content);
     try ed.loadContent(content);
 }
