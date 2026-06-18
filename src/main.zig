@@ -57,6 +57,18 @@ fn renderEditor(ed: *Editor, renderer: *Renderer) !void {
         }
     }
 
+    const guide_col: usize = 80;
+    if (guide_col >= ed.window.scroll_col) {
+        const screen_col = guide_col - ed.window.scroll_col;
+        if (screen_col < renderer.current.width) {
+            for (0..ed.window.height) |screen_row| {
+                var cell = renderer.current.get(screen_row, screen_col);
+                cell.style.bg = .bright_black;
+                renderer.current.set(screen_row, screen_col, cell);
+            }
+        }
+    }
+
     const status_row = ed.window.height;
     const mode_name = ed.mode.name();
     renderer.current.setString(status_row, 0, mode_name, .{ .bold = true, .reverse = true });

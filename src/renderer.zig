@@ -17,6 +17,7 @@ pub const Style = struct {
         magenta = 35,
         cyan = 36,
         white = 37,
+        bright_black = 90,
     };
 };
 
@@ -136,6 +137,11 @@ pub const Renderer = struct {
             const s = std.fmt.bufPrint(&tmp, "\x1b[{d}m", .{@intFromEnum(style.fg)}) catch unreachable;
             try self.out_buf.appendSlice(self.allocator, s);
         }
+        if (style.bg != .default) {
+            var tmp: [8]u8 = undefined;
+            const s = std.fmt.bufPrint(&tmp, "\x1b[{d}m", .{@as(u8, @intFromEnum(style.bg)) + 10}) catch unreachable;
+            try self.out_buf.appendSlice(self.allocator, s);
+        }
     }
 };
 
@@ -182,6 +188,15 @@ test "renderer diff output only changed cells" {
     const out = try r.flush();
     try std.testing.expect(out.len > 0);
     try std.testing.expect(std.mem.indexOf(u8, out, "A") != null);
+}
+
+test "renderer outputs background color" {
+    var r = try Renderer.init(std.testing.allocator, 5, 2);
+    defer r.deinit();
+
+    r.current.set(0, 0, .{ .char = ' ', .style = .{ .bg = .bright_black } });
+    const out = try r.flush();
+    try std.testing.expect(std.mem.indexOf(u8, out, "\x1b[100m") != null);
 }
 
 test "renderer no output when nothing changed" {
