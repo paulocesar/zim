@@ -29,7 +29,7 @@ main.zig               terminal raw mode, input loop, file I/O, UI composition (
         ├── Window      viewport into a buffer (cursor, scroll offset)
         ├── Mode        current editing mode (Normal, Insert, Visual, Command)
         ├── Renderer    cell-based diff rendering engine (Style with bold/dim/reverse/fg/bg)
-        ├── Command     parses Ex commands (:w, :q, :wq, :q!, :e)
+        ├── Command     parses Ex commands (:w, :q, :wq, :x, :q!, :e)
         └── Input       decodes raw bytes into Key tagged union
 ```
 
@@ -38,19 +38,20 @@ main.zig               terminal raw mode, input loop, file I/O, UI composition (
 | File | Purpose |
 |------|---------|
 | `src/main.zig` | Entry point: raw mode, input loop, file I/O, UI composition (mode line, command line, column guide), test imports |
-| `src/editor.zig` | Top-level editor state, mode-specific key dispatch, status messages |
+| `src/editor.zig` | Top-level editor state, mode-specific key dispatch, status messages, register (yank/paste clipboard) |
 | `src/buffer.zig` | Gap buffer with insert/delete/undo/redo/dirty tracking |
 | `src/cursor.zig` | Row/col cursor with clamped movement |
 | `src/mode.zig` | Tagged union: `normal`, `insert`, `visual`, `command` |
 | `src/input.zig` | `Key` tagged union and `decodeKey` for escape sequence parsing |
 | `src/renderer.zig` | `Style`/`Cell`/`ScreenBuffer`/`Renderer` with ANSI diff output |
 | `src/window.zig` | Viewport with scroll-to-cursor logic |
-| `src/command.zig` | Ex command parser (`:w`, `:q`, `:wq`, `:q!`, `:e <file>`) |
+| `src/command.zig` | Ex command parser (`:w`, `:q`, `:wq`, `:x`, `:q!`, `:e <file>`) |
 
 ### Key data structures
 
-- **Buffer** — gap buffer backing store. Raw `[]u8` with gap_start/gap_end tracking. Undo/redo via edit stack.
+- **Buffer** — gap buffer backing store. Raw `[]u8` with gap_start/gap_end tracking. Undo/redo via edit stack. Supports range operations (`deleteRange`, `sliceContents`, `insertSlice`).
 - **Cursor** — `{ row: usize, col: usize }` in buffer coordinates, separate from screen coordinates.
+- **Editor** — holds a `register: ?[]u8` for yank/delete clipboard. `SelectionRange` struct computes normalized start/end from visual mode anchor+cursor.
 - **Mode** — tagged union (`normal | insert | visual | command`) that drives input dispatch. `command` variant carries a `CommandState` with input buffer. `visual` variant carries a `VisualState` with anchor row/col.
 - **Key** — tagged union for decoded input: `char`, `ctrl`, arrow keys, `enter`, `backspace`, `escape`, etc.
 - **Style** — per-cell styling: `fg`/`bg` (ANSI `Color` enum), `bold`, `dim`, `reverse`. Uses terminal-adaptive attributes (no hardcoded colors for chrome).
